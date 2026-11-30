@@ -48,13 +48,6 @@
   padding: 10px 12px;
   font-size: 13px;
 }
-.guide-pdf-document__ready {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  color: var(--color-primary);
-  font-size: 13px;
-}
 .guide-pdf-document__error {
   color: var(--color-danger);
   font-size: 13px;

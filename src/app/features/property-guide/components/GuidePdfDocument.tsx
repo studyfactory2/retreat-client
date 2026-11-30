@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ApiRequestError } from '../../../core/api/api-error';
 import { Button } from '../../../shared/ui/Button/Button';
+import { GuidePdfViewer } from './GuidePdfViewer';
 import {
   guidePdfSize,
   validateGuidePdfBlob,
@@ -23,43 +24,48 @@ export function GuidePdfDocument(props: Props) {
 function PdfDocument({ pdf, load, onAccessDenied, disabled = false }: Props) {
   const [busy, setBusy] = useState<'open' | 'download' | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const [readyUrl, setReadyUrl] = useState<string | null>(null);
+  const [viewing, setViewing] = useState(false);
+  const [blob, setBlob] = useState<Blob | null>(null);
   const request = useRef<AbortController | null>(null);
   const url = useRef<string | null>(null);
-  const pendingTab = useRef<Window | null>(null);
+  const [opener, setOpener] = useState<HTMLElement | null>(null);
   useEffect(
     () => () => {
       request.current?.abort();
-      pendingTab.current?.close();
       if (url.current) URL.revokeObjectURL(url.current);
     },
     [],
   );
 
+  function closeViewer() {
+    request.current?.abort();
+    request.current = null;
+    setBusy(null);
+    setViewing(false);
+    setBlob(null);
+    setMessage(null);
+  }
+
   async function open(mode: 'open' | 'download') {
     if (request.current || disabled) return;
-    // Reserve the tab during the user gesture so mobile browsers do not block
-    // opening a PDF after its authenticated fetch finishes. No token is in a URL.
-    const tab = mode === 'open' ? window.open('about:blank', '_blank') : null;
-    if (tab) {
-      tab.opener = null;
-      tab.document.title = 'PDF 불러오는 중';
-      tab.document.body.textContent = 'PDF를 불러오는 중입니다…';
-      pendingTab.current = tab;
+    if (mode === 'open') {
+      setViewing(true);
+      setBlob(null);
     }
     const controller = new AbortController();
     request.current = controller;
     setBusy(mode);
     setMessage(null);
-    setReadyUrl(null);
     try {
       // Reauthorize each open/download; a previous fetch is not a permanent grant.
-      const blob = await validateGuidePdfBlob(await load(controller.signal));
+      const nextBlob = await validateGuidePdfBlob(
+        await load(controller.signal),
+      );
       if (controller.signal.aborted || request.current !== controller) return;
-      if (url.current) URL.revokeObjectURL(url.current);
-      const nextUrl = URL.createObjectURL(blob);
-      url.current = nextUrl;
       if (mode === 'download') {
+        if (url.current) URL.revokeObjectURL(url.current);
+        const nextUrl = URL.createObjectURL(nextBlob);
+        url.current = nextUrl;
         const link = document.createElement('a');
         link.href = nextUrl;
         link.download = pdf.filename;
@@ -67,15 +73,10 @@ function PdfDocument({ pdf, load, onAccessDenied, disabled = false }: Props) {
         document.body.append(link);
         link.click();
         link.remove();
-      } else if (tab && !tab.closed) {
-        tab.location.replace(nextUrl);
-        pendingTab.current = null;
       } else {
-        setReadyUrl(nextUrl);
+        setBlob(nextBlob);
       }
     } catch (error) {
-      tab?.close();
-      pendingTab.current = null;
       if (controller.signal.aborted || request.current !== controller) return;
       if (
         error instanceof ApiRequestError &&
@@ -110,7 +111,10 @@ function PdfDocument({ pdf, load, onAccessDenied, disabled = false }: Props) {
       <div className="guide-pdf-document__actions">
         <Button
           type="button"
-          onClick={() => void open('open')}
+          onClick={(event) => {
+            setOpener(event.currentTarget);
+            void open('open');
+          }}
           loading={busy === 'open'}
           disabled={disabled || busy !== null}
         >
@@ -126,17 +130,17 @@ function PdfDocument({ pdf, load, onAccessDenied, disabled = false }: Props) {
           다운로드
         </Button>
       </div>
-      {readyUrl && (
-        <a
-          className="guide-pdf-document__ready"
-          href={readyUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          준비된 PDF 열기 ↗
-        </a>
+      {viewing && (
+        <GuidePdfViewer
+          filename={pdf.filename}
+          blob={blob}
+          error={message}
+          returnFocus={opener}
+          onClose={closeViewer}
+          onRetry={() => void open('open')}
+        />
       )}
-      {message && (
+      {message && !viewing && (
         <p className="guide-pdf-document__error" role="alert">
           {message}
         </p>
